@@ -1,0 +1,185 @@
+name: Benchmark (GitHub vs Avrea)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cache_epoch:
+        description: "Cache epoch tag (keep identical across Cold Run 1 and Warm Run 2)"
+        required: true
+        default: "bench-v1"
+        type: string
+      providers:
+        description: "Providers to run: both, github, avrea"
+        required: true
+        default: "both"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: "Lint (${{ matrix.provider }})"
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: github
+            runs_on: ubuntu-latest
+          - provider: avrea
+            runs_on: avrea-ubuntu-24.04-4-vcpu
+    if: inputs.providers == 'both' || inputs.providers == matrix.provider
+    runs-on: ${{ matrix.runs_on }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Format
+        run: cargo fmt --check
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          prefix-key: v0-rust-${{ matrix.provider }}-${{ inputs.cache_epoch }}
+          key: lint-linux
+          save-if: true
+
+      - name: Lint
+        run: cargo clippy -- --deny warnings
+
+  test:
+    name: "Test (${{ matrix.provider }} / ${{ matrix.lane }})"
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: github
+            lane: linux
+            runs_on: ubuntu-latest
+          - provider: avrea
+            lane: linux
+            runs_on: avrea-ubuntu-24.04-4-vcpu
+          - provider: github
+            lane: macos
+            runs_on: macos-latest
+          - provider: avrea
+            lane: macos
+            runs_on: avrea-macos-26-8-vcpu
+          - provider: github
+            lane: windows
+            runs_on: windows-latest
+          - provider: avrea
+            lane: windows
+            runs_on: avrea-windows-2025-4-vcpu
+    if: inputs.providers == 'both' || inputs.providers == matrix.provider
+    runs-on: ${{ matrix.runs_on }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          prefix-key: v0-rust-${{ matrix.provider }}-${{ inputs.cache_epoch }}
+          key: test-${{ matrix.lane }}
+          save-if: true
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Test dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get remove --purge -y man-db || true
+          sudo apt-get update -qq
+          sudo apt-get install -y expect
+
+      - name: Determine test features
+        id: features
+        shell: bash
+        run: |
+          FEATURES="crater-tests,tty-tests,schema"
+          if [ "${IS_LINUX}" != "true" ]; then
+            FEATURES="crater-tests,schema"
+          fi
+          echo "features=$FEATURES" >> "$GITHUB_OUTPUT"
+        env:
+          IS_LINUX: ${{ runner.os == 'Linux' }}
+
+      - name: Test
+        shell: bash
+        run: cargo test --features "${TEST_FEATURES}"
+        env:
+          TEST_FEATURES: ${{ steps.features.outputs.features }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Test snippets
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          make snippets
+          git diff --exit-code
+
+  test-site:
+    name: "Test site build (${{ matrix.provider }})"
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: github
+            runs_on: ubuntu-latest
+          - provider: avrea
+            runs_on: avrea-ubuntu-24.04-4-vcpu
+    if: inputs.providers == 'both' || inputs.providers == matrix.provider
+    runs-on: ${{ matrix.runs_on }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Test site
+        run: make site
+
+  test-schema:
+    name: "Test schema (${{ matrix.provider }})"
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: github
+            runs_on: ubuntu-latest
+          - provider: avrea
+            runs_on: avrea-ubuntu-24.04-4-vcpu
+    if: inputs.providers == 'both' || inputs.providers == matrix.provider
+    runs-on: ${{ matrix.runs_on }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify schema covers all audits
+        run: |
+          REGISTRY_COUNT=$(grep -c "register_audit!" crates/zizmor/src/registry.rs)
+          SCHEMA_COUNT=$(jq '.definitions.RulesConfig.properties | length' support/zizmor.schema.json)
+          if [ "$REGISTRY_COUNT" -ne "$SCHEMA_COUNT" ]; then
+            echo "Error: registry.rs has $REGISTRY_COUNT audits but schema has $SCHEMA_COUNT"
+            exit 1
+          fi
+          echo "Schema covers all $REGISTRY_COUNT audits"
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          prefix-key: v0-rust-${{ matrix.provider }}-${{ inputs.cache_epoch }}
+          key: schema-linux
+          save-if: true
+
+      - name: Verify committed schema is up-to-date
+        run: |
+          make generate-schema
+          git diff --exit-code
