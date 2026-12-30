@@ -8,11 +8,6 @@ on:
         required: true
         default: "bench-v1"
         type: string
-      providers:
-        description: "Providers to run: both, github, avrea"
-        required: true
-        default: "both"
-        type: string
 
 permissions:
   contents: read
@@ -29,7 +24,6 @@ jobs:
             runs_on: ubuntu-latest
           - provider: avrea
             runs_on: avrea-ubuntu-24.04-4-vcpu
-    if: inputs.providers == 'both' || inputs.providers == matrix.provider
     runs-on: ${{ matrix.runs_on }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -73,7 +67,6 @@ jobs:
           - provider: avrea
             lane: windows
             runs_on: avrea-windows-2025-4-vcpu
-    if: inputs.providers == 'both' || inputs.providers == matrix.provider
     runs-on: ${{ matrix.runs_on }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -133,7 +126,6 @@ jobs:
             runs_on: ubuntu-latest
           - provider: avrea
             runs_on: avrea-ubuntu-24.04-4-vcpu
-    if: inputs.providers == 'both' || inputs.providers == matrix.provider
     runs-on: ${{ matrix.runs_on }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -156,7 +148,6 @@ jobs:
             runs_on: ubuntu-latest
           - provider: avrea
             runs_on: avrea-ubuntu-24.04-4-vcpu
-    if: inputs.providers == 'both' || inputs.providers == matrix.provider
     runs-on: ${{ matrix.runs_on }}
     steps:
       - uses: actions/checkout@v7.0.1
